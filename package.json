@@ -6,7 +6,9 @@
     "start": "ng serve",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "test": "ng test",
+    "security:audit": "npm audit --omit=dev --audit-level=high",
+    "security:sbom": "npx --yes @cyclonedx/cyclonedx-npm --omit dev --output-file sbom.cdx.json"
   },
   "private": true,
   "dependencies": {

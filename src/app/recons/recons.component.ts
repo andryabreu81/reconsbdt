@@ -1,21 +1,14 @@
-import { Component } from '@angular/core';
+import { Component, Directive, HostListener, Input, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { JsonPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import Swal from 'sweetalert2';
 import { DatePipe } from '@angular/common';
-import {
-  RecaptchaModule,
-  RECAPTCHA_SETTINGS,
-  RecaptchaSettings,
-} from 'ng-recaptcha';
-
+import Swal from 'sweetalert2';
+import { RecaptchaComponent, RecaptchaModule } from 'ng-recaptcha';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
+import { environment } from '../../environments/environment';
+import { CsrfService } from '../csrf.service';
 
-import { Directive, HostListener, Input } from '@angular/core';
-
-// interfaces para la invocacion de las APIs Rest del BackEnd
 interface TipoReclamo {
   claim_type_id: number;
   claim_type_name: string;
@@ -39,79 +32,54 @@ interface ReconsByCedula {
   standalone: true,
 })
 export class InputFilterDirective {
-  // Recibe el tipo de filtro: 'numeric', 'alphanumeric', o 'text'
   @Input('appInputFilter') filterType: string = 'alphanumeric';
 
   private regexMap: Record<string, RegExp> = {
     numeric: /^[0-9]*$/,
-    alphanumeric: /^[a-zA-Z0-9]*$/,
-    text: /^[a-zA-ZáéíóúÁÉÍÓÚñÑ ]*$/,
+    alphanumeric: /^[a-zA-Z0-9-]*$/,
+    text: /^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ., -]*$/,
     email: /^[a-zA-Z0-9@._-]*$/,
   };
 
   @HostListener('keypress', ['$event'])
   onKeyPress(event: KeyboardEvent) {
     const pattern = this.regexMap[this.filterType];
-    if (!pattern.test(event.key)) {
-      event.preventDefault(); // Bloquea el caracter si no coincide
+    if (pattern && !pattern.test(event.key)) {
+      event.preventDefault();
     }
   }
 
   @HostListener('paste', ['$event'])
   onPaste(event: ClipboardEvent) {
-    const clipboardData = event.clipboardData;
-    const pastedText = clipboardData?.getData('text') || '';
+    const pastedText = event.clipboardData?.getData('text') || '';
     const pattern = this.regexMap[this.filterType];
-
-    if (!pattern.test(pastedText)) {
-      event.preventDefault(); // Bloquea el pegado si contiene caracteres prohibidos
+    if (pattern && !pattern.test(pastedText)) {
+      event.preventDefault();
     }
   }
 }
 
-
 @Component({
   selector: 'app-recons',
   standalone: true,
-  imports: [
-    FormsModule,
-    JsonPipe,
-    DatePipe,
-    RecaptchaModule,
-    InputFilterDirective,
-  ],
-
+  imports: [FormsModule, DatePipe, RecaptchaModule, InputFilterDirective],
   templateUrl: './recons.component.html',
   styleUrl: './recons.component.css',
 })
 export class ReconsComponent {
   title = 'Reconsideraciones BDT';
-  logoBDT: string = 'images/logo_bdt2.png'; // Ruta de la imagen
+  logoBDT: string = 'images/logo_bdt2.png';
 
   captchaToken: string | null = null;
-
-  // Creamos la variable para el límite máximo de la fecha de reclamo, que será la fecha actual, para evitar que el usuario seleccione una fecha futura
   today: string = new Date().toISOString().split('T')[0];
 
-  // Se ejecuta cuando el usuario marca la casilla exitosamente
-  resolved(token: string | null) {
-    this.captchaToken = token;
-    console.log('Captcha resuelto con el token:', this.captchaToken);
-  }
-
-  // Manejar el token del reCAPTCHA
-  onCaptchaResolved(token: string): void {
-    this.captchaToken = token;
-    //console.log('Token de reCAPTCHA:', token);
-  }
+  @ViewChild(RecaptchaComponent) recaptchaRef?: RecaptchaComponent;
 
   registroExitoso = false;
-
+  enviando = false;
   getReconsResponse = false;
-
+  openReclamoIndex: number | null = 0;
   fechaActual = new Date();
-
-  // se prepara la data en json para el insert en base de datos
 
   datosPersonales = {
     nombre_completo: '',
@@ -122,7 +90,6 @@ export class ReconsComponent {
     direccion: '',
   };
 
-  // Arreglo de reclamos (cada uno con sus campos específicos)
   reclamos: {
     fecha_reclamo: string;
     num_reclamo: string;
@@ -145,7 +112,7 @@ export class ReconsComponent {
       num_cuenta: '',
       descripcion: '',
     },
-  ]; // Inicia con 1 reclamo vacío
+  ];
 
   tiposReclamos: Record<number, string> = {
     3: 'TRANSACCION DUPLICADA',
@@ -173,9 +140,7 @@ export class ReconsComponent {
   };
 
   tiposReclamo: TipoReclamo[] = [];
-
   tiposProducto: TipoProducto[] = [];
-
   reconsByCedula: ReconsByCedula[] = [];
 
   cedula: string = '';
@@ -194,102 +159,121 @@ export class ReconsComponent {
   direccion: string = '';
   num_referencia: string = '';
 
-  // ruta URL o DNS del servidor del backend de Node JS
-  server = 'http://localhost:3000';
-  //server = 'https://apireconsdev.bdt.com.ve';
-  //server = 'https://apirecons.bdt.com.ve';
-  //server = 'https://apireconsqa.bdt.com.ve';
+  private readonly server = environment.apiUrl;
+  private readonly apiRegistrar = `${this.server}/apirecbdt/registrar`;
+  private readonly apiTipoReclamos = `${this.server}/apirecbdt/tipo_reclamos`;
+  private readonly apiTipoProductos = `${this.server}/apirecbdt/tipo_productos`;
+  private readonly apiReconsByCedula = `${this.server}/apirecbdt/getReconsByCedula`;
 
-  // Se prepara la URL del a API Rest de node JS
-  private apiRegistrar = this.server + '/apirecbdt/registrar';
-  //private apiAgencias = this.server + '/apirecbdt/agencias';
-  private apiTipoReclamos = this.server + '/apirecbdt/tipo_reclamos';
+  constructor(
+    private readonly http: HttpClient,
+    private readonly csrfService: CsrfService
+  ) {
+    // Inicializar cookie/token CSRF al cargar el formulario
+    this.csrfService.ensureToken().subscribe();
 
-  private apiTipoProductos = this.server + '/apirecbdt/tipo_productos';
-
-  private apiReconsByCedula = this.server + '/apirecbdt/getReconsByCedula';
-
-  constructor(private http: HttpClient) {
-    // obtener los tipos de reclamos para cargarlos en el select del frontend
-    // la variable o array datos, viene de la respuesta de la API, asi como estatus y mensaje
-    this.http.get<{ datos: any[] }>(this.apiTipoReclamos).subscribe({
-      next: (respuesta: any) => {
-        //console.log('BackEnd = lista de tipos de reclamos', respuesta.datos);
-
-        const datos = respuesta.datos;
-        //console.log('Datos de tipos de reclamos:', datos);
-
-        // Asignar los datos al array tiposReclamo, se envian al select de la vista con la variable tiposReclamo
-        this.tiposReclamo = datos;
+    this.http.get<{ datos: TipoReclamo[] }>(this.apiTipoReclamos).subscribe({
+      next: (respuesta) => {
+        this.tiposReclamo = respuesta.datos || [];
       },
-      error: (err) => {
-        console.error('Error al consultar los tipos de reclamos', err);
+      error: () => {
+        this.showToast('error', 'No se pudieron cargar los tipos de reclamos.');
       },
     });
 
-    this.http.get<{ datos: any[] }>(this.apiTipoProductos).subscribe({
-      next: (respuesta: any) => {
-        //console.log('BackEnd = lista de tipos de productos', respuesta.datos);
-
-        const datos = respuesta.datos;
-        //console.log('Datos de tipos de productos:', datos);
-
-        // Asignar los datos al array tiposProducto, se envian al select de la vista con la variable tiposProducto
-        this.tiposProducto = datos;
+    this.http.get<{ datos: TipoProducto[] }>(this.apiTipoProductos).subscribe({
+      next: (respuesta) => {
+        this.tiposProducto = respuesta.datos || [];
       },
-      error: (err) => {
-        console.error('Error al consultar los tipos de productos', err);
+      error: () => {
+        this.showToast('error', 'No se pudieron cargar los tipos de productos.');
       },
     });
-  } // fin del constructor
-
-  private sanitizeInput(text: string): string {
-    if (!text) return '';
-    // Elimina etiquetas HTML y caracteres sospechosos
-    return text
-      .replace(/<[^>]*>/g, '') // Elimina <tags>
-      .replace(/[<>'"&]/g, (match) => {
-        // Escapa caracteres peligrosos
-        const map: any = {
-          '<': '&lt;',
-          '>': '&gt;',
-          "'": '&#39;',
-          '"': '&quot;',
-          '&': '&amp;',
-        };
-        return map[match];
-      })
-      .trim();
   }
 
-  // funcion para registrar el formulario de reconsideracion en la BD, enviando los datos a la APIRest del BackEnd
-  onSubmit() {
-    // 1. Validaciones de datos personales
-    if (!this.datosPersonales.cedula?.trim()) return this.validateCedula();
-    if (!this.datosPersonales.nombre_completo?.trim())
-      return this.validateNombreCliente();
-    if (!this.datosPersonales.rif?.trim()) return this.validateRif();
-    if (!this.datosPersonales.email?.trim()) return this.validateEmail();
-    if (!this.datosPersonales.tlf?.trim()) return this.validatePhone();
-    if (!this.datosPersonales.direccion?.trim())
-      return this.validateDireccion();
+  resolved(token: string | null): void {
+    this.captchaToken = token;
+  }
 
-    // Antes de enviar, sanitiza los campos críticos
-    this.datosPersonales.nombre_completo = this.sanitizeInput(
-      this.datosPersonales.nombre_completo,
-    );
-    this.datosPersonales.direccion = this.sanitizeInput(
-      this.datosPersonales.direccion,
-    );
+  onCaptchaResolved(token: string): void {
+    this.captchaToken = token;
+  }
 
-    this.reclamos.forEach((r) => {
-      r.descripcion = this.sanitizeInput(r.descripcion);
+  private showToast(
+    icon: 'error' | 'warning' | 'success' | 'info',
+    title: string,
+    timer = 3000
+  ): void {
+    const Toast = Swal.mixin({
+      toast: true,
+      position: 'top-end',
+      showConfirmButton: false,
+      timer,
+      timerProgressBar: true,
+      didOpen: (toast) => {
+        toast.onmouseenter = Swal.stopTimer;
+        toast.onmouseleave = Swal.resumeTimer;
+      },
     });
+    Toast.fire({ icon, title });
+  }
 
-    // 2. Filtrar reclamos válidos
+  private cleanText(text: string): string {
+    return (text || '').trim();
+  }
+
+  onSubmit(): void {
+    if (this.enviando || this.registroExitoso) {
+      return;
+    }
+
+    // 1. Validaciones de datos personales
+    if (!this.validateCedula()) return;
+    if (!this.validateNombreCliente()) return;
+    if (!this.validateRif()) return;
+    if (!this.validateEmail()) return;
+    if (!this.validatePhone()) return;
+    if (!this.validateDireccion()) return;
+
+    // 2. Normalizar espacios
+    this.datosPersonales.nombre_completo = this.cleanText(this.datosPersonales.nombre_completo);
+    this.datosPersonales.cedula = this.cleanText(this.datosPersonales.cedula);
+    this.datosPersonales.rif = this.cleanText(this.datosPersonales.rif);
+    this.datosPersonales.tlf = this.cleanText(this.datosPersonales.tlf);
+    this.datosPersonales.email = this.cleanText(this.datosPersonales.email);
+    this.datosPersonales.direccion = this.cleanText(this.datosPersonales.direccion);
+
+    for (let i = 0; i < this.reclamos.length; i++) {
+      this.reclamos[i].num_reclamo = this.cleanText(this.reclamos[i].num_reclamo);
+      this.reclamos[i].num_referencia = this.cleanText(this.reclamos[i].num_referencia);
+      this.reclamos[i].monto = this.cleanText(this.reclamos[i].monto);
+      this.reclamos[i].num_tarjeta = this.cleanText(this.reclamos[i].num_tarjeta);
+      this.reclamos[i].num_cuenta = this.cleanText(this.reclamos[i].num_cuenta);
+      this.reclamos[i].descripcion = this.cleanText(this.reclamos[i].descripcion);
+
+      if (
+        !this.validateFechaReclamo(i) ||
+        !this.validateTipoReclamo(i) ||
+        !this.validateNumReclamo(i) ||
+        !this.validateNumTarjeta(i) ||
+        !this.validateNumCuenta(i) ||
+        !this.validateDescripcion(i)
+      ) {
+        return;
+      }
+      if (!this.reclamos[i].tipo_producto) {
+        this.validateTipoProducto(i);
+        return;
+      }
+    }
+
     const reclamosValidos = this.reclamos.filter(
       (r) =>
-        r.fecha_reclamo && r.num_reclamo && r.tipo_reclamo && r.descripcion,
+        r.fecha_reclamo &&
+        r.num_reclamo &&
+        r.tipo_reclamo &&
+        r.tipo_producto &&
+        r.descripcion
     );
 
     if (reclamosValidos.length === 0) {
@@ -297,22 +281,22 @@ export class ReconsComponent {
       return;
     }
 
-    // VALIDACIÓN DEL CAPTCHA
+    // 3. Validación del CAPTCHA
     if (!this.captchaToken) {
       Swal.fire(
         'Aviso',
         'Por favor, marque la casilla "No soy un robot".',
-        'warning',
+        'warning'
       );
       return;
     }
 
-    // Si hay token, enviamos directamente
     this.enviarFormularioAlBackend(this.captchaToken, reclamosValidos);
   }
 
-  private enviarFormularioAlBackend(token: string, reclamosValidos: any[]) {
-    // Ahora 'token' es recibido como parámetro y no dará error de "Cannot find name"
+  private enviarFormularioAlBackend(token: string, reclamosValidos: typeof this.reclamos): void {
+    this.enviando = true;
+
     const payload = {
       ...this.datosPersonales,
       reclamos: reclamosValidos,
@@ -320,47 +304,81 @@ export class ReconsComponent {
     };
 
     this.http
-      .post<{ estatus: string; message?: string }>(this.apiRegistrar, payload)
+      .post<{ estatus: string; mensaje?: string }>(this.apiRegistrar, payload)
       .subscribe({
-        next: (respuesta: any) => {
+        next: (respuesta) => {
+          this.enviando = false;
           if (respuesta.estatus === '200') {
+            this.registroExitoso = true;
             Swal.fire({
               title: 'Registro exitoso!',
               text: `Se han registrado ${reclamosValidos.length} reconsideración(es) con éxito.`,
               icon: 'success',
             });
-            this.registroExitoso = true;
-            this.getCedula(this.datosPersonales.cedula);
+            this.getCedula();
           } else {
-            Swal.fire(
-              'Aviso',
-              respuesta.message || 'Error inesperado',
-              'warning',
-            );
+            Swal.fire('Aviso', respuesta.mensaje || 'Error inesperado', 'warning');
           }
         },
         error: (response) => {
+          this.enviando = false;
+          this.captchaToken = null;
+          this.recaptchaRef?.reset();
           this.manejarErrorEnvio(response);
         },
       });
   }
 
-  private manejarErrorEnvio(response: any) {
-    const codigo = response.status;
+  private manejarErrorEnvio(response: any): void {
+    const codigo = response?.status;
+    const backendMessage = response?.error?.mensaje;
+    const detalles: { campo?: string; mensaje?: string }[] | undefined =
+      response?.error?.detalles;
+
+    if (codigo === 403) {
+      this.csrfService.clearToken();
+      this.csrfService.ensureToken().subscribe();
+    }
+
+    let mensaje400 =
+      backendMessage ||
+      'Verifique los datos ingresados o si ya realizó una reconsideración a este reclamo.';
+
+    if (Array.isArray(detalles) && detalles.length > 0) {
+      const lista = detalles
+        .map((d) => (d.campo ? `${d.campo}: ${d.mensaje}` : d.mensaje))
+        .filter(Boolean)
+        .join('\n');
+      if (lista) {
+        mensaje400 = `${mensaje400}\n${lista}`;
+      }
+    }
+
     const mensajes: Record<number, string> = {
-      400: 'Usted ya ha realizado una reconsideración a este reclamo.',
+      400: mensaje400,
+      403: backendMessage || 'Sesión de seguridad expirada. Por favor, intente enviar nuevamente.',
       404: 'La reconsideración no ha podido ser registrada.',
+      429: 'Ha realizado demasiados intentos. Por favor, espere unos minutos antes de reintentar.',
       500: 'El servidor no responde. Intente más tarde.',
     };
 
+    const isWarning = codigo === 400 || codigo === 429;
     Swal.fire(
-      codigo === 400 ? 'Aviso!' : 'Error!',
+      isWarning ? 'Aviso!' : 'Error!',
       mensajes[codigo] || 'Incidencia en el registro. Intente nuevamente.',
-      codigo === 400 ? 'warning' : 'error',
+      isWarning ? 'warning' : 'error'
     );
   }
 
-  agregarReclamo() {
+  toggleReclamo(index: number): void {
+    this.openReclamoIndex = this.openReclamoIndex === index ? null : index;
+  }
+
+  agregarReclamo(): void {
+    if (this.reclamos.length >= 20) {
+      this.showToast('warning', 'El máximo permitido es de 20 reclamos por solicitud.');
+      return;
+    }
     this.reclamos.push({
       fecha_reclamo: '',
       num_reclamo: '',
@@ -372,38 +390,65 @@ export class ReconsComponent {
       num_cuenta: '',
       descripcion: '',
     });
+    this.openReclamoIndex = this.reclamos.length - 1;
   }
 
-  eliminarReclamo(index: number) {
+  eliminarReclamo(index: number): void {
     if (this.reclamos.length > 1) {
       this.reclamos.splice(index, 1);
+      if (this.openReclamoIndex === index) {
+        this.openReclamoIndex = Math.max(0, index - 1);
+      } else if (this.openReclamoIndex !== null && this.openReclamoIndex > index) {
+        this.openReclamoIndex -= 1;
+      }
     }
   }
 
-  /**
-   * Metodo para obtener la cedula del formulario y pasarla como parametro al generar el PDF
-   */
-  getCedula($id?: string) {
-    const cedulaValor = this.datosPersonales.cedula;
-    console.log(`Cedula : ${cedulaValor}`);
-
-    const parametro = {
-      cedula: cedulaValor,
+  limpiarFormulario(): void {
+    this.reclamos = [
+      {
+        fecha_reclamo: '',
+        num_reclamo: '',
+        tipo_reclamo: 0,
+        tipo_producto: 0,
+        num_referencia: '',
+        monto: '',
+        num_tarjeta: '',
+        num_cuenta: '',
+        descripcion: '',
+      },
+    ];
+    this.datosPersonales = {
+      nombre_completo: '',
+      cedula: '',
+      rif: '',
+      tlf: '',
+      email: '',
+      direccion: '',
     };
+    this.registroExitoso = false;
+    this.enviando = false;
+    this.getReconsResponse = false;
+    this.openReclamoIndex = 0;
+    this.captchaToken = null;
+    this.recaptchaRef?.reset();
+  }
 
-    // se prepara la URL de la API Rest del BackEnd
+  getCedula(): void {
+    const cedulaValor = this.cleanText(this.datosPersonales.cedula);
+    if (!/^\d{6,10}$/.test(cedulaValor)) {
+      this.showToast('error', 'Número de cédula inválido.');
+      return;
+    }
+
     this.http
-      .post<{ datos: any[] }>(this.apiReconsByCedula, parametro)
+      .post<{ datos: any[] }>(this.apiReconsByCedula, { cedula: cedulaValor })
       .subscribe({
         next: (respuesta) => {
-          console.log(
-            'BackEnd = datos de reconsideracion del cliente',
-            respuesta.datos,
-          );
+          const datos = respuesta.datos?.[0];
+          if (!datos) return;
 
-          const datos = respuesta.datos[0];
           this.getReconsResponse = true;
-
           this.cedula = datos.cedula;
           this.rif = datos.rif;
           this.tipo_reclamo = datos.tipo_reclamo;
@@ -420,28 +465,20 @@ export class ReconsComponent {
           this.direccion = datos.direccion;
           this.num_referencia = datos.num_referencia;
 
-          // invocamos la funcion que genera el PDF con los datos obtenidos
           this.generarPDFDesdeHTML();
         },
-        error: (err) => {
-          console.error(
-            'Error al consultar la reconsideracion del cliente: ',
-            err,
-          );
+        error: () => {
+          this.showToast('error', 'No se pudo consultar la reconsideración para generar el PDF.');
         },
       });
   }
 
-  /**
-   * Metodo de generacion del PDF
-   */
-  generarPDFDesdeHTML() {
+  generarPDFDesdeHTML(): void {
     const element = document.getElementById('pdf-preview');
     if (!element) return;
 
-    // Guardar estado original
     const originalDisplay = element.style.display;
-    element.style.display = 'block'; // Mostrar temporalmente
+    element.style.display = 'block';
 
     setTimeout(() => {
       html2canvas(element, {
@@ -451,10 +488,9 @@ export class ReconsComponent {
         allowTaint: true,
       })
         .then((canvas) => {
-          // Restaurar estado
           element.style.display = originalDisplay;
 
-          const imgData = canvas.toDataURL('image/jpeg', 0.95); // Usa JPEG para mayor // Fragmento para manejar múltiples páginas si la imagen es muy alta
+          const imgData = canvas.toDataURL('image/jpeg', 0.95);
           const imgWidth = 210;
           const pageHeight = 297;
           const imgHeight = (canvas.height * imgWidth) / canvas.width;
@@ -462,7 +498,6 @@ export class ReconsComponent {
           let position = 0;
 
           const pdf = new jsPDF('p', 'mm', 'a4');
-
           pdf.addImage(imgData, 'JPEG', 0, position, imgWidth, imgHeight);
           heightLeft -= pageHeight;
 
@@ -474,404 +509,174 @@ export class ReconsComponent {
           }
           pdf.save('Solicitud_Reconsideracion_Reclamo.pdf');
         })
-        .catch((err) => {
+        .catch(() => {
           element.style.display = originalDisplay;
-          console.error('Error al generar PDF:', err);
-          alert('Error al generar el PDF.');
+          Swal.fire('Error', 'Error al generar el PDF.', 'error');
         });
-    }, 100); // Pequeño delay para asegurar renderizado
+    }, 100);
   }
 
-  validateCedula() {
-    const cedula = this.datosPersonales.cedula;
-
-    if (!cedula || cedula.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe indicar un número de cédula válido.',
-      });
+  validateCedula(): boolean {
+    const cedula = this.cleanText(this.datosPersonales.cedula);
+    if (!/^\d{6,10}$/.test(cedula)) {
+      this.showToast('error', 'Debe indicar un número de cédula válido (6 a 10 dígitos).');
+      return false;
     }
+    return true;
   }
 
-  validateNombreCliente() {
-    const nombre_cliente = this.datosPersonales.nombre_completo;
-
-    if (!nombre_cliente || nombre_cliente.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe indicar el nombre del cliente.',
-      });
+  validateNombreCliente(): boolean {
+    const nombre = this.cleanText(this.datosPersonales.nombre_completo);
+    if (nombre.length < 3) {
+      this.showToast('error', 'Debe indicar el nombre completo del cliente.');
+      return false;
     }
+    return true;
   }
 
-  validateRif() {
-    const rif = this.datosPersonales.rif;
-
-    if (!rif || rif.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe indicar un número de rif válido.',
-      });
+  validateRif(): boolean {
+    const rif = this.cleanText(this.datosPersonales.rif);
+    if (!/^[VEJGPvejgp]?[-]?\d{6,10}([-]?\d)?$/.test(rif)) {
+      this.showToast('error', 'Debe indicar un número de RIF válido.');
+      return false;
     }
+    return true;
   }
 
-  validateEmail() {
-    const email = this.datosPersonales.email;
-
-    if (!email || email.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe indicar un correo electrónico.',
-      });
+  validateEmail(): boolean {
+    const email = this.cleanText(this.datosPersonales.email);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      this.showToast('error', 'Debe indicar un correo electrónico válido.');
+      return false;
     }
+    return true;
   }
 
-  validatePhone() {
-    const telefono = this.datosPersonales.tlf;
-
-    if (!telefono || telefono.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe indicar un número de teléfono.',
-      });
+  validatePhone(): boolean {
+    const telefono = this.cleanText(this.datosPersonales.tlf);
+    if (!/^\d{10,15}$/.test(telefono)) {
+      this.showToast('error', 'Debe indicar un número de teléfono válido (10 a 15 dígitos).');
+      return false;
     }
+    return true;
   }
 
-  validateDireccion() {
-    const direccion = this.datosPersonales.direccion;
-
-    if (!direccion || direccion.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe indicar una dirección de habitación.',
-      });
+  validateDireccion(): boolean {
+    const direccion = this.cleanText(this.datosPersonales.direccion);
+    if (direccion.length < 5) {
+      this.showToast('error', 'Debe indicar una dirección de habitación válida.');
+      return false;
     }
+    return true;
   }
 
-  validateFechaReclamo() {
-    const fechaSeleccionada = new Date(this.reclamos[0].fecha_reclamo);
+  validateFechaReclamo(index = 0): boolean {
+    const reclamo = this.reclamos[index];
+    if (!reclamo) return false;
+
+    if (!reclamo.fecha_reclamo || reclamo.fecha_reclamo.trim() === '') {
+      this.showToast('error', `Reclamo ${index + 1}: debe seleccionar la fecha del reclamo.`);
+      return false;
+    }
+
+    const fechaSeleccionada = new Date(`${reclamo.fecha_reclamo}T00:00:00`);
     const hoy = new Date();
-
-    // Seteamos la hora a 0 para comparar solo fechas
-    hoy.setHours(0, 0, 0, 0);
+    hoy.setHours(23, 59, 59, 999);
 
     if (fechaSeleccionada > hoy) {
-      console.error('La fecha no puede ser futura');
-      this.reclamos[0].fecha_reclamo = this.today; // Opcional: resetear a hoy
+      reclamo.fecha_reclamo = this.today;
+      this.showToast('warning', `Reclamo ${index + 1}: la fecha no puede ser futura.`);
+      return false;
     }
-
-    const fecha_reclamo = this.reclamos[0].fecha_reclamo;
-
-    if (!fecha_reclamo || fecha_reclamo.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe seleccionar la fecha del reclamo.',
-      });
-    }
+    return true;
   }
 
-  validateNumReclamo() {
-    const num_reclamo = this.reclamos[0].num_reclamo;
-
-    if (!num_reclamo || num_reclamo.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe indicar el número del reclamo.',
-      });
+  validateNumReclamo(index = 0): boolean {
+    const numReclamo = this.cleanText(this.reclamos[index]?.num_reclamo || '');
+    if (!numReclamo) {
+      this.showToast('error', `Reclamo ${index + 1}: debe indicar el número del reclamo.`);
+      return false;
     }
+    return true;
   }
 
-  validateTipoProducto(indexActual: number) {
-    const tipo_producto = this.reclamos[indexActual].tipo_producto;
+  validateTipoProducto(indexActual: number): void {
+    const tipoProducto = this.reclamos[indexActual]?.tipo_producto;
 
-    // 1. Validar que no esté vacío
-    if (!tipo_producto || tipo_producto.toString().trim() === '') {
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe seleccionar el tipo de producto.',
-      });
-      return; // Detenemos la ejecución si está vacío
+    if (!tipoProducto || tipoProducto.toString().trim() === '') {
+      this.showToast('error', `Reclamo ${indexActual + 1}: debe seleccionar el tipo de producto.`);
+      return;
     }
 
-    // 2. Validar que no esté repetido en los demás reclamos
-    // Buscamos si existe OTRO reclamo (con índice diferente) que tenga el mismo tipo_producto
     const esDuplicado = this.reclamos.some(
-      (reclamo, idx) =>
-        idx !== indexActual && reclamo.tipo_producto === tipo_producto,
+      (reclamo, idx) => idx !== indexActual && reclamo.tipo_producto === tipoProducto
     );
 
     if (esDuplicado) {
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 4000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'warning', // Un warning queda excelente aquí
-        title: 'Este tipo de producto ya fue seleccionado en otro reclamo.',
-      });
-
-      // Vaciamos el selector actual para obligar al usuario a elegir otro
+      this.showToast(
+        'warning',
+        'Este tipo de producto ya fue seleccionado en otro reclamo.',
+        4000
+      );
       this.reclamos[indexActual].tipo_producto = 0;
     }
   }
 
   tieneProductosDuplicados(): boolean {
-    const productos = this.reclamos
-      .map((r) => r.tipo_producto)
-      .filter((p) => p);
+    const productos = this.reclamos.map((r) => r.tipo_producto).filter((p) => p);
     return new Set(productos).size !== productos.length;
   }
 
-  validateTipoReclamo() {
-    const tipo_reclamo = this.reclamos[0].tipo_reclamo;
+  validateTipoReclamo(index = 0): boolean {
+    const tipoReclamo = this.reclamos[index]?.tipo_reclamo;
+    if (!tipoReclamo || tipoReclamo.toString().trim() === '') {
+      this.showToast('error', `Reclamo ${index + 1}: debe seleccionar el tipo de reclamo.`);
+      return false;
+    }
+    return true;
+  }
 
-    if (!tipo_reclamo || tipo_reclamo.toString().trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe seleccionar el tipo de reclamo.',
-      });
+  validateNumReferencia(index = 0): void {
+    const numReferencia = this.cleanText(this.reclamos[index]?.num_referencia || '');
+    if (!numReferencia) {
+      this.showToast('error', `Reclamo ${index + 1}: debe indicar el número de referencia.`);
     }
   }
 
-  validateNumReferencia() {
-    const num_referencia = this.reclamos[0].num_referencia;
-
-    if (!num_referencia || num_referencia.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe indicar el número de referencia del reclamo.',
-      });
+  validateMonto(index = 0): void {
+    const monto = this.cleanText(this.reclamos[index]?.monto || '');
+    if (!monto) {
+      this.showToast('error', `Reclamo ${index + 1}: debe indicar el monto del reclamo.`);
     }
   }
 
-  validateMonto() {
-    const monto = this.reclamos[0].monto;
-
-    if (!monto || monto.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe indicar el monto del reclamo.',
-      });
+  validateNumTarjeta(index = 0): boolean {
+    const numTarjeta = this.cleanText(this.reclamos[index]?.num_tarjeta || '');
+    if (numTarjeta && !/^\d{19}$/.test(numTarjeta)) {
+      this.showToast('error', `Reclamo ${index + 1}: el número de tarjeta debe tener 19 dígitos.`);
+      return false;
     }
+    return true;
   }
 
-  validateNumTarjeta() {
-    const num_tarjeta = this.reclamos[0].num_tarjeta;
-
-    if (!num_tarjeta || num_tarjeta.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe indicar el número de tarjeta de débito.',
-      });
+  validateNumCuenta(index = 0): boolean {
+    const numCuenta = this.cleanText(this.reclamos[index]?.num_cuenta || '');
+    if (numCuenta && !/^\d{20}$/.test(numCuenta)) {
+      this.showToast('error', `Reclamo ${index + 1}: el número de cuenta debe tener 20 dígitos.`);
+      return false;
     }
+    return true;
   }
 
-  validateNumCuenta() {
-    const num_cuenta = this.reclamos[0].num_cuenta;
-
-    if (!num_cuenta || num_cuenta.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title: 'Debe indicar el número de cuenta.',
-      });
+  validateDescripcion(index = 0): boolean {
+    const descripcion = this.cleanText(this.reclamos[index]?.descripcion || '');
+    if (descripcion.length < 5) {
+      this.showToast(
+        'error',
+        `Reclamo ${index + 1}: debe indicar una descripción clara de los hechos (mínimo 5 caracteres).`
+      );
+      return false;
     }
-  }
-
-  validateDescripcion() {
-    const descripcion = this.reclamos[0].descripcion;
-
-    if (!descripcion || descripcion.trim() === '') {
-      //return false;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-          toast.onmouseenter = Swal.stopTimer;
-          toast.onmouseleave = Swal.resumeTimer;
-        },
-      });
-      Toast.fire({
-        icon: 'error',
-        title:
-          'Debe indicar la descripción clara y precisa de los hechos sucedidos.',
-      });
-    }
+    return true;
   }
 }

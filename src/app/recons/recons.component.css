@@ -1,0 +1,139 @@
+.captcha-container {
+  margin-bottom: 20px;
+}
+
+.btn-bdt-primary {
+  background-color: #2A3D98;
+  color: #ffffff;
+}
+
+.btn-bdt-pdf {
+  background-color: #FA485D;
+  border-color: #FA485D;
+  color: #ffffff;
+}
+
+.alert-recaudos {
+  color: #000000;
+}
+
+.correo-defensor {
+  color: #233678;
+  font-weight: bold;
+}
+
+.drag-target-clean {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-drag: none;
+  -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
+}
+
+/* Vista previa PDF (fuera de pantalla) */
+.pdf-preview {
+  width: 210mm;
+  min-height: 297mm;
+  padding: 15mm;
+  background: #ffffff;
+  font-family: Arial, sans-serif;
+  font-size: 12px;
+  box-sizing: border-box;
+  position: absolute;
+  left: -10000px;
+  top: -10000px;
+}
+
+.pdf-date {
+  text-align: right;
+  font-size: 12px;
+  color: #2A3D98;
+  font-weight: bold;
+}
+
+.pdf-title {
+  text-align: center;
+  margin-bottom: 20px;
+  color: #2A3D98;
+  font-weight: bold;
+}
+
+.pdf-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 15px;
+  border: 0 solid #000000;
+}
+
+.pdf-table-sm {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 10px;
+}
+
+.pdf-table-sm-font {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 10px;
+  font-size: 11px;
+}
+
+.pdf-table-desc {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.pdf-section-header {
+  background-color: #2A3D98;
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.pdf-subheader {
+  background-color: #C8C8C8;
+  color: #000000;
+}
+
+.pdf-subheader-sm {
+  background-color: #C8C8C8;
+  color: #000000;
+  font-size: 10px;
+}
+
+.pdf-claim-box {
+  margin-bottom: 20px;
+  border: 1px solid #2A3D98;
+  padding: 10px;
+  border-radius: 5px;
+}
+
+.pdf-claim-title {
+  color: #2A3D98;
+  margin-top: 0;
+}
+
+.pdf-row-center {
+  text-align: center;
+  font-size: 11px;
+}
+
+.pdf-cell {
+  border: 1px solid #dddddd;
+  padding: 4px;
+}
+
+.pdf-cell-desc {
+  border: 1px solid #dddddd;
+  padding: 8px;
+  text-align: justify;
+}
+
+.pdf-align-right {
+  text-align: right;
+}
+
+.pdf-footer-code {
+  margin-top: 0;
+  text-align: right;
+  font-size: 10px;
+}

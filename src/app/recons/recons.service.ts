@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import { environment } from '../../environments/environment';
 
 declare var grecaptcha: any;
 
@@ -6,9 +7,7 @@ declare var grecaptcha: any;
   providedIn: 'root',
 })
 export class RecaptchaService {
-  private siteKey = '6LdLGxosAAAAAF8hkAkAB7vdI3oGRlRouh4TfHh_'; // Reemplaza con tu clave del sitio
-
-  constructor() {}
+  private readonly siteKey = environment.recaptchaSiteKey;
 
   getRecaptchaToken(action: string): Promise<string> {
     return new Promise((resolve, reject) => {
