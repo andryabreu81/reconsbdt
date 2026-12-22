@@ -71,6 +71,7 @@ export class ReconsComponent {
   logoBDT: string = 'images/logo_bdt2.png';
 
   captchaToken: string | null = null;
+  private receiptToken: string | null = null;
   today: string = new Date().toISOString().split('T')[0];
 
   @ViewChild(RecaptchaComponent) recaptchaRef?: RecaptchaComponent;
@@ -304,12 +305,16 @@ export class ReconsComponent {
     };
 
     this.http
-      .post<{ estatus: string; mensaje?: string }>(this.apiRegistrar, payload)
+      .post<{ estatus: string; mensaje?: string; receiptToken?: string }>(
+        this.apiRegistrar,
+        payload
+      )
       .subscribe({
         next: (respuesta) => {
           this.enviando = false;
           if (respuesta.estatus === '200') {
             this.registroExitoso = true;
+            this.receiptToken = respuesta.receiptToken || null;
             Swal.fire({
               title: 'Registro exitoso!',
               text: `Se han registrado ${reclamosValidos.length} reconsideración(es) con éxito.`,
@@ -431,7 +436,22 @@ export class ReconsComponent {
     this.getReconsResponse = false;
     this.openReclamoIndex = 0;
     this.captchaToken = null;
+    this.receiptToken = null;
     this.recaptchaRef?.reset();
+  }
+
+  maskCard(raw: string): string {
+    const digits = (raw || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.length <= 10) return '*'.repeat(Math.max(0, digits.length - 4)) + digits.slice(-4);
+    return `${digits.slice(0, 6)}${'*'.repeat(digits.length - 10)}${digits.slice(-4)}`;
+  }
+
+  maskAccount(raw: string): string {
+    const digits = (raw || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.length <= 4) return '*'.repeat(digits.length);
+    return `${'*'.repeat(digits.length - 4)}${digits.slice(-4)}`;
   }
 
   getCedula(): void {
@@ -441,29 +461,37 @@ export class ReconsComponent {
       return;
     }
 
+    if (!this.receiptToken) {
+      this.showToast('error', 'Sesión de constancia no disponible o expirada.');
+      return;
+    }
+
     this.http
-      .post<{ datos: any[] }>(this.apiReconsByCedula, { cedula: cedulaValor })
+      .post<{ datos: any[] }>(this.apiReconsByCedula, {
+        cedula: cedulaValor,
+        receiptToken: this.receiptToken,
+      })
       .subscribe({
         next: (respuesta) => {
           const datos = respuesta.datos?.[0];
           if (!datos) return;
 
           this.getReconsResponse = true;
-          this.cedula = datos.cedula;
-          this.rif = datos.rif;
-          this.tipo_reclamo = datos.tipo_reclamo;
-          this.tipo_producto = datos.tipo_producto;
-          this.observacion = datos.observacion;
-          this.email = datos.email;
-          this.fecha_reclamo = datos.fecha_reclamo;
-          this.numero_reclamo = datos.numero_reclamo;
-          this.monto_reclamo = datos.monto_reclamo;
-          this.n_card = datos.n_card;
-          this.n_cuenta = datos.n_cuenta;
-          this.nombre_cliente = datos.nombre_cliente;
-          this.phone = datos.phone;
-          this.direccion = datos.direccion;
-          this.num_referencia = datos.num_referencia;
+          this.cedula = datos.customer_identification_id ?? datos.cedula ?? '';
+          this.rif = datos.customer_rif_id ?? datos.rif ?? '';
+          this.tipo_reclamo = datos.claim_type_name ?? datos.tipo_reclamo ?? '';
+          this.tipo_producto = datos.product_claim_name ?? datos.tipo_producto ?? '';
+          this.observacion = datos.reconsideration_claim_observation ?? datos.observacion ?? '';
+          this.email = datos.customer_claim_mail ?? datos.email ?? '';
+          this.fecha_reclamo = datos.reconsideration_claim_date ?? datos.fecha_reclamo ?? '';
+          this.numero_reclamo = datos.reconsideration_claim_number ?? datos.numero_reclamo ?? '';
+          this.monto_reclamo = datos.reconsideration_claim_amount ?? datos.monto_reclamo ?? '';
+          this.n_card = datos.reconsideration_claim_card_number ?? datos.n_card ?? '';
+          this.n_cuenta = datos.reconsideration_claim_account ?? datos.n_cuenta ?? '';
+          this.nombre_cliente = datos.customer_name ?? datos.nombre_cliente ?? '';
+          this.phone = datos.customer_claim_phone ?? datos.phone ?? '';
+          this.direccion = datos.customer_address ?? datos.direccion ?? '';
+          this.num_referencia = datos.reconsideration_claim_reference_number ?? datos.num_referencia ?? '';
 
           this.generarPDFDesdeHTML();
         },

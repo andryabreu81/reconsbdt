@@ -335,8 +335,8 @@
                 <th class="pdf-cell">Número de Cuenta</th>
               </tr>
               <tr>
-                <td class="pdf-cell">{{ reclamo.num_tarjeta }}</td>
-                <td class="pdf-cell">{{ reclamo.num_cuenta }}</td>
+                <td class="pdf-cell">{{ maskCard(reclamo.num_tarjeta) }}</td>
+                <td class="pdf-cell">{{ maskAccount(reclamo.num_cuenta) }}</td>
               </tr>
             </table>
 
